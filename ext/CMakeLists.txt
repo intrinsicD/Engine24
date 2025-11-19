@@ -27,14 +27,17 @@ endif ()
 target_link_libraries(Engine24 PRIVATE tinyobjloader)
 
 if (NOT TARGET fmt::fmt)
-    add_subdirectory(fmt)
+    # EXCLUDE_FROM_ALL stops CMake from trying to build format.cc
+    add_subdirectory(fmt EXCLUDE_FROM_ALL)
 endif ()
-target_link_libraries(Engine24 PUBLIC fmt::fmt)
 
-if (NOT TARGET slang)
-    add_subdirectory(slang)
-endif ()
-target_link_libraries(Engine24 PUBLIC slang)
+# Link against the specific header-only target provided by fmt
+target_link_libraries(Engine24 PUBLIC fmt::fmt-header-only)
+
+#if (NOT TARGET slang)
+#    add_subdirectory(slang)
+#endif ()
+#target_link_libraries(Engine24 PUBLIC slang)
 
 if (NOT TARGET glfw)
     set(GLFW_BUILD_WAYLAND OFF)
@@ -62,7 +65,7 @@ target_include_directories(Engine24 PUBLIC
         .
 )
 
-add_library(bcg_imgui STATIC
+add_library(imgui STATIC
         imgui/imgui.cpp
         imgui/imgui_demo.cpp
         imgui/imgui_draw.cpp
@@ -73,7 +76,7 @@ add_library(bcg_imgui STATIC
         imgui/backends/imgui_impl_opengl3.cpp
 )
 
-target_include_directories(bcg_imgui PUBLIC
+target_include_directories(imgui PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}/imgui
         ${CMAKE_CURRENT_SOURCE_DIR}/glfw/include)
 
@@ -105,7 +108,7 @@ if (NOT TARGET implot)
             ${CMAKE_CURRENT_SOURCE_DIR}/imgui)
 endif ()
 
-target_link_libraries(Engine24 PUBLIC bcg_imgui ImGuiFileDialog imguizmo implot)
+target_link_libraries(Engine24 PUBLIC imgui ImGuiFileDialog imguizmo implot)
 
 
 

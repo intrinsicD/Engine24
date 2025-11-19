@@ -2,6 +2,7 @@ cmake_minimum_required(VERSION 3.27)
 project(Engine24 LANGUAGES C CXX CUDA)
 
 set(CMAKE_CXX_STANDARD 20)
+add_compile_definitions(FMT_HEADER_ONLY)
 
 # Set the output directories
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
