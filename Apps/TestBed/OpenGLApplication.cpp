@@ -4,7 +4,6 @@
 
 #include "Application.h"
 #include "entt/entt.hpp"
-#include "ModuleGraphics.h"
 #include "Plugins.h"
 #include "GuiModules.h"
 #include "Modules.h"
@@ -24,7 +23,7 @@
 #include "GuiModuleRendererSettings.h"
 #include "TransformSystem.h"
 #include "AABBSystem.h"
-#include "../../include/Core/Transform/GuiModuleTransforms.h"
+#include "GuiModuleTransforms.h"
 #include "GuiModuleHierarchy.h"
 #include "GuiModuleMeshLaplacian.h"
 #include "GuiModuleGraphLaplacian.h"
@@ -57,7 +56,7 @@ namespace Bcg {
         auto &entity_selection = engine.state.ctx().emplace<EntitySelection>();
         if (window->exists()) {
             auto &modules = Engine::Context().emplace<Modules>();
-            //modules.add(std::make_unique<ModuleGraphics>());
+            //Core Modules
             modules.add(std::make_unique<ModuleMesh>());
             modules.add(std::make_unique<ModuleGraph>());
             modules.add(std::make_unique<ModulePointCloud>());
