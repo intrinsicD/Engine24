@@ -127,61 +127,80 @@ unbind VAO
 
 ---
 
-## 3. Point Cloud Rendering (Phong Splatting)
+## 3. Point Cloud Rendering
 
-### Data Flow
+There are **two** point cloud rendering techniques implemented. Both share the same attributes (position loc=0, color loc=1, normal loc=2, radius loc=3) and the same buffer upload pattern.
+
+### Data Flow (shared by both techniques)
 
 ```
-PointCloudData (CPU)           PhongSplattingView (GPU)
+PointCloudData (CPU)           View (GPU)
 └── Vertices                   ├── VAO
     ├── v:point (vec3)    ──►  │   ├── ArrayBuffer[0] (position, loc=0)
     ├── v:color (vec3)    ──►  │   ├── ArrayBuffer[1] (color, loc=1)
     ├── v:normal (vec3)   ──►  │   ├── ArrayBuffer[2] (normal, loc=2)
     ├── v:radius (float)  ──►  │   └── ArrayBuffer[3] (radius, loc=3)
     └── v:indices (uint)  ──►  ├── ElementArrayBuffer (sequential indices)
-                               ├── Program (VS + GS + FS)
+                               ├── Program
                                └── num_points
 ```
 
-### Key Technique: Geometry Shader Splatting
+### Technique A: Impostor Spheres (`SphereView`)
 
-Points are **not** rendered as `GL_POINTS`. Instead:
+Uses `GL_POINTS` with `gl_PointSize` — no geometry shader needed.
 
-1. **Vertex Shader** transforms each point to camera space, passes position/normal/color/radius to geometry shader. Does NOT write `gl_Position`.
-2. **Geometry Shader** receives each point and expands it into a **quad (triangle strip, 4 vertices)** oriented perpendicular to the point's normal using Frisvad's orthonormal basis construction. The quad size is controlled by the radius attribute.
-3. **Fragment Shader** discards fragments outside a unit circle (via UV coordinates), creating circular splats. Applies full Phong lighting (ambient + diffuse + specular).
+**Vertex Shader** (`impostor_spheres_vs.glsl`):
+- Computes `gl_PointSize = radius / distance_to_camera` for perspective-correct sizing
+- Converts radius to view-space for depth correction in fragment shader
+- Requires viewport width/height uniforms for NDC conversion
 
-### Geometry Shader Detail
+**Fragment Shader** (`impostor_spheres_fs.glsl`):
+- Uses `gl_PointCoord` (built-in [0,1]² within the point sprite) to create a unit circle: `if (dot(coord, coord) > 1.0) discard;`
+- Computes spherical z-depth: `z = sqrt(1.0 - dist)` to create a virtual sphere surface
+- **Writes `gl_FragDepth`** — adjusts per-fragment depth so spheres properly occlude each other, not just flat billboards
+- Shading uses the sphere's implied normal `vec3(coord, z)` for diffuse lighting
 
-```
-Input:  GL_POINTS (1 vertex)
-Output: triangle_strip (4 vertices = 1 quad)
+**Render pass:** `glDrawElements(GL_POINTS, num_points, ...)`
 
-For each point:
-  1. Build orthonormal basis (T, B) from normal N using Frisvad 2012
-  2. Compute 4 corner positions: P ± R/2 * T ± R/2 * B
-  3. Project each corner through projection matrix
-  4. Pass UV coords in [-1,1] for circular discard in fragment shader
-```
+### Technique B: Phong Splatting (`PhongSplattingView`)
 
-### Render Pass
+Uses geometry shader to expand points into oriented quads aligned to surface normals.
 
-```
-for each entity with PhongSplattingView:
-    bind VAO, bind Program
-    set uniforms: use_uniform_radius, uniform_radius, shininess,
-                  min/max_color, use_uniform_color, uniform_color,
-                  ambient/specular/light colors, light_position (camera-space), model
-    glDrawElements(GL_POINTS, num_points, GL_UNSIGNED_INT, nullptr)
-unbind VAO
-```
+**Vertex Shader** (`phong_splatting_vs.glsl`):
+- Transforms each point to camera space, passes position/normal/color/radius to geometry shader
+- Does **NOT** write `gl_Position` — the geometry shader handles projection
+
+**Geometry Shader** (`phong_splatting_gs.glsl`):
+- Input: `GL_POINTS` (1 vertex) → Output: `triangle_strip` (4 vertices = 1 quad)
+- Builds orthonormal basis (T, B) from normal using **Frisvad 2012** method
+- Emits 4 corners at `P ± R/2 * T ± R/2 * B`, each projected through the projection matrix
+- Passes UV coords in [-1,1] range for circular discard
+
+**Fragment Shader** (`phong_splatting_fs.glsl`):
+- Discards fragments outside unit circle: `if (u² + v² > 1.0) discard;`
+- Full **Phong lighting** (ambient + Lambertian diffuse + specular with shininess)
+- Color normalized by `(color - min_color) / (max_color - min_color)`
+
+**Render pass:** `glDrawElements(GL_POINTS, num_points, ...)`
+
+### When to Use Which
+
+| | Impostor Spheres | Phong Splatting |
+|---|---|---|
+| Shader stages | VS + FS only | VS + GS + FS |
+| Orientation | Always camera-facing (billboards) | Oriented by surface normal |
+| Depth handling | Per-fragment depth write (`gl_FragDepth`) | Flat quad depth (no per-fragment adjustment) |
+| Performance | Faster (no GS), but `gl_FragDepth` disables early-Z | GS overhead, but early-Z preserved |
+| Visual quality | Sphere-like appearance | Surface-like appearance (splats) |
 
 ### Vulkan Translation
 
 | OpenGL | Vulkan |
 |--------|--------|
-| Geometry shader quad expansion | **Option A:** Same approach — Vulkan supports geometry shaders. **Option B (recommended):** Use instanced rendering of a unit quad with per-instance point data (avoids GS perf penalty). **Option C:** Compute shader to generate quads into a vertex buffer. |
-| `GL_POINTS` input to GS | `VK_PRIMITIVE_TOPOLOGY_POINT_LIST` with geometry shader stage |
+| `GL_POINTS` + `gl_PointSize` (impostor) | `VK_PRIMITIVE_TOPOLOGY_POINT_LIST`, enable `shaderClipDistance`/`largePoints` feature, set `gl_PointSize` in VS |
+| `gl_PointCoord` in FS | Same built-in available in Vulkan SPIR-V |
+| `gl_FragDepth` write | Same built-in, but must declare `layout(depth_any) out float gl_FragDepth;` — disables early-Z |
+| Geometry shader quad expansion (splatting) | **Option A:** Same GS approach — Vulkan supports it. **Option B (recommended):** Instanced rendering of a unit quad with per-instance point data (avoids GS perf penalty). **Option C:** Compute shader to generate quads into a vertex buffer. |
 | Fragment discard for circular splats | Same `discard` in fragment shader |
 | Phong lighting uniforms | Push constants or per-material UBO |
 
@@ -391,7 +410,8 @@ Push Constants: model matrix (64 bytes), use_uniform_color (4 bytes), etc.
 | Type | Topology | Index Type | Shaders | Special |
 |------|----------|------------|---------|---------|
 | Mesh | Triangles | Triangle indices (uvec3) | VS + FS | Phong headlight |
-| Point Cloud | Points | Sequential indices | VS + GS + FS | GS expands to oriented quads, fragment discard for circles |
+| Point Cloud (Impostor) | Points | Sequential indices | VS + FS | `gl_PointSize` + `gl_PointCoord` + `gl_FragDepth` for sphere impostors |
+| Point Cloud (Splatting) | Points | Sequential indices | VS + GS + FS | GS expands to normal-oriented quads, fragment discard for circles |
 | Graph | Lines | Edge pairs (uint×2) | VS + FS | SSBOs for per-edge color, `gl_PrimitiveID` indexing |
 | Vector Field | Points | Sequential indices | VS + GS + FS | GS expands to line segments |
 
